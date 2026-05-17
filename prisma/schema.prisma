@@ -1,0 +1,303 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  STUDENT
+  MODERATOR
+  ADMIN
+}
+
+enum PostStatus {
+  PENDING
+  UNDER_REVIEW
+  IN_PROGRESS
+  RESOLVED
+  REJECTED
+}
+
+enum VoteType {
+  UP
+  DOWN
+}
+
+enum ReportStatus {
+  PENDING
+  REVIEWED
+  DISMISSED
+  RESOLVED
+}
+
+enum NotificationType {
+  STATUS_UPDATE
+  COMMENT_REPLY
+  MODERATOR_WARNING
+  POST_REPORTED
+  ANNOUNCEMENT
+}
+
+enum ModerationAction {
+  WARN_USER
+  BAN_USER
+  DELETE_POST
+  DELETE_COMMENT
+  REJECT_REPORT
+  HIDE_POST
+}
+
+model User {
+  id            String    @id @default(cuid())
+  email         String    @unique
+  passwordHash  String?   // Null if OAuth
+  role          Role      @default(STUDENT)
+  
+  // Anonymous Identity
+  anonymousId   String    @unique // e.g., Echo#1842
+  reputation    Int       @default(0)
+  isBanned      Boolean   @default(false)
+  banReason     String?
+
+  // Relations
+  posts         Post[]
+  comments      Comment[]
+  votes         Vote[]
+  reportsMade   Report[]  @relation("Reporter")
+  bookmarks     Bookmark[]
+  notifications Notification[]
+  attachments   Attachment[]
+  moderationLogs ModerationLog[] @relation("ModeratedUser")
+
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([anonymousId])
+  @@index([role])
+}
+
+model Category {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  description String?
+  color       String?  // UI badge color
+  posts       Post[]
+}
+
+model Post {
+  id          String     @id @default(cuid())
+  title       String
+  content     String
+  status      PostStatus @default(PENDING)
+  tags        String[]
+  
+  // Soft Delete
+  isDeleted   Boolean    @default(false)
+  deletedAt   DateTime?
+
+  // Relations
+  authorId    String
+  author      User       @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  categoryId  String
+  category    Category   @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  
+  comments    Comment[]
+  votes       Vote[]
+  reports     Report[]   @relation("ReportedPost")
+  bookmarks   Bookmark[]
+  attachments Attachment[]
+  activity    PostActivity[]
+  adminResponses AdminResponse[]
+
+  // Aggregates for fast sorting
+  upvotes     Int        @default(0)
+  downvotes   Int        @default(0)
+  score       Int        @default(0) // upvotes - downvotes
+
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  @@index([authorId])
+  @@index([categoryId])
+  @@index([status])
+  @@index([createdAt])
+  @@index([score]) // Trending algorithm optimization
+  @@index([isDeleted, createdAt]) // Latest feed optimization
+}
+
+model Attachment {
+  id          String   @id @default(cuid())
+  url         String
+  fileType    String   // e.g., "image/jpeg"
+  size        Int      // in bytes
+  storageKey  String   // cloud provider key
+  
+  postId      String?
+  post        Post?    @relation(fields: [postId], references: [id], onDelete: Cascade)
+  
+  uploadedById String
+  uploadedBy   User    @relation(fields: [uploadedById], references: [id], onDelete: Cascade)
+
+  createdAt   DateTime @default(now())
+}
+
+model Comment {
+  id          String    @id @default(cuid())
+  content     String
+  
+  // Soft Delete
+  isDeleted   Boolean   @default(false)
+  deletedAt   DateTime?
+  
+  postId      String
+  post        Post      @relation(fields: [postId], references: [id], onDelete: Cascade)
+  authorId    String
+  author      User      @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  
+  parentId    String?   
+  parent      Comment?  @relation("CommentReplies", fields: [parentId], references: [id], onDelete: Cascade)
+  replies     Comment[] @relation("CommentReplies")
+
+  votes       Vote[]
+  reports     Report[]  @relation("ReportedComment")
+
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([postId])
+  @@index([authorId])
+  @@index([parentId])
+  @@index([isDeleted, createdAt])
+}
+
+model Vote {
+  id        String   @id @default(cuid())
+  type      VoteType
+  
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  postId    String?
+  post      Post?    @relation(fields: [postId], references: [id], onDelete: Cascade)
+  
+  commentId String?
+  comment   Comment? @relation(fields: [commentId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, postId])     
+  @@unique([userId, commentId])  
+  @@index([postId])
+  @@index([commentId])
+}
+
+model Report {
+  id          String       @id @default(cuid())
+  reason      String
+  details     String?
+  status      ReportStatus @default(PENDING)
+  
+  reporterId  String
+  reporter    User         @relation("Reporter", fields: [reporterId], references: [id], onDelete: Cascade)
+  
+  postId      String?
+  post        Post?        @relation("ReportedPost", fields: [postId], references: [id], onDelete: Cascade)
+  
+  commentId   String?
+  comment     Comment?     @relation("ReportedComment", fields: [commentId], references: [id], onDelete: Cascade)
+
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  @@index([status, createdAt]) // Moderation queue optimization
+}
+
+model PostActivity {
+  id          String     @id @default(cuid())
+  postId      String
+  post        Post       @relation(fields: [postId], references: [id], onDelete: Cascade)
+  
+  type        String     // e.g., "STATUS_CHANGED", "ADMIN_RESPONDED"
+  oldStatus   PostStatus?
+  newStatus   PostStatus?
+  message     String?    // Internal note
+  
+  actorId     String     // Moderator/Admin ID who performed the action
+  
+  createdAt   DateTime   @default(now())
+
+  @@index([postId, createdAt])
+}
+
+model AdminResponse {
+  id          String   @id @default(cuid())
+  postId      String
+  post        Post     @relation(fields: [postId], references: [id], onDelete: Cascade)
+  
+  content     String
+  isOfficial  Boolean  @default(true)
+  
+  authorId    String   // Admin ID
+  
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model ModerationLog {
+  id          String           @id @default(cuid())
+  action      ModerationAction
+  reason      String
+  
+  moderatorId String
+  userId      String?          // User being moderated (if applicable)
+  user        User?            @relation("ModeratedUser", fields: [userId], references: [id], onDelete: SetNull)
+  
+  postId      String?
+  commentId   String?
+  
+  createdAt   DateTime         @default(now())
+
+  @@index([moderatorId])
+  @@index([userId])
+}
+
+model Announcement {
+  id          String   @id @default(cuid())
+  title       String
+  content     String
+  isActive    Boolean  @default(true)
+  
+  authorId    String   // Admin ID
+  
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([isActive, createdAt])
+}
+
+model Bookmark {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  postId    String
+  post      Post     @relation(fields: [postId], references: [id], onDelete: Cascade)
+  
+  createdAt DateTime @default(now())
+
+  @@unique([userId, postId])
+}
+
+model Notification {
+  id        String           @id @default(cuid())
+  userId    String
+  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type      NotificationType
+  message   String
+  link      String?  
+  isRead    Boolean          @default(false)
+  
+  createdAt DateTime         @default(now())
+
+  @@index([userId, isRead, createdAt]) // Notification fetch optimization
+}
