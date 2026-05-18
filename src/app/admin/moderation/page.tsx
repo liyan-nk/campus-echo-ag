@@ -6,6 +6,8 @@ import { ModerationAction } from "@prisma/client";
 import { actionReport } from "@/actions/moderate";
 import { Flag, Trash2, UserX } from "lucide-react";
 
+export const dynamic = "force-dynamic";
+
 export default async function ModerationQueue() {
   const pendingReports = await prisma.report.findMany({
     where: { status: "PENDING" },

@@ -2,6 +2,8 @@ import { AnalyticsService } from "@/lib/services/analytics.service";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Activity, AlertTriangle, Users, CheckCircle2 } from "lucide-react";
 
+export const dynamic = "force-dynamic";
+
 export default async function AdminDashboard() {
   const stats = await AnalyticsService.getPlatformStats();
 

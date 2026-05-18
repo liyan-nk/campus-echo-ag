@@ -3,6 +3,8 @@ import { PostCard } from "@/components/features/post-card";
 import { Button } from "@/components/ui/button";
 import { PenSquare } from "lucide-react";
 
+export const dynamic = "force-dynamic";
+
 // Server Component
 export default async function DashboardFeed() {
   const { posts } = await getFeedPosts();
